@@ -10,8 +10,8 @@ const globalDb = globalThis as unknown as { __emulyAsyncDb?: Client };
 /** No schema writes during requests. Run db:migrate before starting the app. */
 export function asyncDb(): Client {
   if (!globalDb.__emulyAsyncDb) {
-    const remoteUrl = process.env.EMULY_DATABASE_URL;
-    const authToken = process.env.EMULY_DATABASE_AUTH_TOKEN;
+    const remoteUrl = process.env.EMULY_DATABASE_URL || process.env.TURSO_DATABASE_URL;
+    const authToken = process.env.EMULY_DATABASE_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN;
     if (remoteUrl && (!/^(libsql|https):\/\//.test(remoteUrl) || !authToken)) {
       throw new Error("Hosted database requires a remote URL and database auth token.");
     }

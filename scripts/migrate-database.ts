@@ -9,8 +9,8 @@ try {
   // `--local-only` (npm run dev) never touches a hosted database: dev must not migrate production.
   const localOnly = process.argv.includes("--local-only");
   const [urlFile, tokenFile] = process.argv.slice(2).filter(arg => arg !== "--local-only");
-  const url = process.env.EMULY_DATABASE_URL;
-  const authToken = process.env.EMULY_DATABASE_AUTH_TOKEN;
+  const url = process.env.EMULY_DATABASE_URL || process.env.TURSO_DATABASE_URL;
+  const authToken = process.env.EMULY_DATABASE_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN;
   const hosted = Boolean(urlFile || url);
   if (hosted && localOnly) {
     console.log("A hosted database is set, so dev start skips migrations. Run npm run db:migrate.");

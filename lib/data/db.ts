@@ -6,7 +6,7 @@ import { env } from "../env.ts";
 // One connection per process; survives dev hot reload.
 const g = globalThis as unknown as { __emulyDb?: DatabaseSync };
 export function db(): DatabaseSync {
-  if (process.env.EMULY_DATABASE_URL) {
+  if (process.env.EMULY_DATABASE_URL || process.env.TURSO_DATABASE_URL) {
     throw new Error("Hosted database migration is incomplete: this feature still uses synchronous SQLite.");
   }
   if (!g.__emulyDb) g.__emulyDb = openDatabase(env.dbPath, false);
