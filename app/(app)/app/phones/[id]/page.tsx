@@ -32,6 +32,8 @@ import { linksPushOn } from "../../../../../lib/phone/links-state";
 import { storedLinks } from "../../../../../lib/phone/links-events";
 import { runnerEventsUrl } from "../../../../../lib/phone/runner-events";
 import { HostSpecs } from "@/components/phone/host-specs";
+import { PhoneSettings } from "@/components/phone/phone-settings";
+import { phoneName } from "../../../../../lib/shared/phone-name";
 import { StorageNotice } from "@/components/phone/storage-notice";
 import { visibleStorageState } from "@/lib/phone/storage-state";
 import { PhoneLinks } from "@/components/phone/phone-links";
@@ -159,6 +161,7 @@ async function StoredPhone({ phone, user, search }: {
               : <p role="status">لم يُحمَّل سجل النشاط. أعد تحميل الصفحة للمحاولة مجددًا.</p>)}
           </Suspense>}
         </section>
+        <PhoneSettings id={phone.id} displayName={phone.display_name ?? null} defaultName={phoneName(phone.id)} simNumber={phone.sim_number ?? null} />
         <HostSpecs rows={[["Screen", devicePreset(phone.device_preset)?.short ?? "عام"], ["System", phone.play_store === 1 ? "Google Play" : "Full access"], ...hostRows, ["Idle stop", idleLabel(phone.idle_timeout_min)]]} warn={storage ? ["Disk"] : []} />
         <Suspense fallback={<p role="status">جارٍ تحميل الروابط…</p>}>
           {/* With no stored links, the panel asks the runner once. */}

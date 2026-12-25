@@ -65,7 +65,7 @@ export function PhoneCard({ phone, controlState, retention, codespace = null, sh
       <div className={c.main}>
         <div className={c.head}>
           <Link id={`name-${phone.id}`} href={phoneHref(phone.id)} className={c.name}>{phone.name}</Link>
-          <PhoneCardMenu id={phone.id} codespace={codespace} />
+          <PhoneCardMenu id={phone.id} codespace={codespace} name={phone.name} />
         </div>
         <p className={c.status}><span className={c.dot} aria-hidden /><b>{phone.statusLabel ?? PILL_LABEL[phone.state]}</b>{status && <span>{status}</span>}</p>
         <ul className={c.facts}>

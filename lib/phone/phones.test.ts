@@ -30,6 +30,12 @@ test("phone lists, cards, and detail share persisted setup failure and handle re
     assert.equal(phoneStatus(detail).label, "setup failed");
     database.exec("DELETE FROM phone_setup_attempts; UPDATE phones SET state_detail = 'Phone setup failed. Historical wording.';");
     assert.equal((await findPhone(1, "phone-aaaa"))!.setup_failed, 0);
+    // A user-chosen name wins over the derived one; clearing it falls back.
+    database.exec("UPDATE phones SET display_name = 'هاتف العمل', sim_number = '+967774977606';");
+    assert.equal((await findPhone(1, "phone-aaaa"))!.name, "هاتف العمل");
+    assert.equal((await listPhones(1))[0].sim_number, "+967774977606");
+    database.exec("UPDATE phones SET display_name = NULL;");
+    assert.match((await findPhone(1, "phone-aaaa"))!.name, /^phone-[a-z]+-[a-z]+$/);
     assert.equal(phoneStatus((await listPhones(1))[0]).kind, "booting");
   } finally {
     asyncDb().close();

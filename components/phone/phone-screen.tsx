@@ -25,6 +25,7 @@ const controlIcons = {
   desktop: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>,
   screenshot: <><path d="m8 5 1-2h6l1 2h4v15H4V5z" /><circle cx="12" cy="12" r="4" /></>,
   record: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" fill="currentColor" /></>,
+  keyboard: <><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6" /></>,
   stopRecord: <><circle cx="12" cy="12" r="8" /><rect x="9" y="9" width="6" height="6" fill="currentColor" /></>,
 };
 
@@ -53,6 +54,9 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5,
   const [clipboardPending, setClipboardPending] = useState(false);
   const [clipboardEmpty, setClipboardEmpty] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false);
+  // «لوحة مفاتيح جهازي»: keep the hidden textarea focused so the user's own keyboard
+  // (computer keys or the mobile soft keyboard) types into the phone instead of Android's.
+  const [deviceKeyboard, setDeviceKeyboard] = useState(false);
   const [desktopOs, setDesktopOs] = useState<DesktopOs>("windows");
   const [origin, setOrigin] = useState("https://emuly.xyz");
   useEffect(() => {
@@ -383,7 +387,7 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5,
     <div ref={stage} className={`${s.screenTouch} ${!live || video.stopped ? s.screenDim : ""}`}
       role="application" tabIndex={fresh ? 0 : -1} aria-label="شاشة الهاتف. ركّز لاستخدام لوحة المفاتيح واللصق."
       onPointerDown={event => {
-        if (event.pointerType === "touch") event.currentTarget.focus();
+        if (event.pointerType === "touch" && !deviceKeyboard) event.currentTarget.focus();
         else textInput.current?.focus({ preventScroll: true });
         const point = position(event);
         if (!point || !fresh) return;
@@ -441,7 +445,7 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5,
           width: canvas.current?.width ?? 1, height: canvas.current?.height ?? 1 });
         pointers.current.clear();
       }}>
-      <textarea ref={textInput} className={s.textInput} aria-hidden="true" tabIndex={-1} autoComplete="off"
+      <textarea ref={textInput} className={s.textInput} aria-label="الكتابة بلوحة مفاتيح جهازك" tabIndex={-1} autoComplete="off"
         autoCorrect="off" autoCapitalize="off" spellCheck={false} />
       <canvas ref={canvas} className={s.screenImage} style={{ display: showCanvas ? "block" : "none" }} aria-label="شاشة Android المباشرة" />
       {frame && <img ref={image} src={frame} alt="شاشة Android" className={s.screenImage} style={{ display: showCanvas ? "none" : "block" }} />}
@@ -458,6 +462,17 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5,
     <div className={s.tools} role="group" aria-label="أدوات الجهاز">
       {control("volumeUp", "رفع الصوت")}{control("volumeDown", "خفض الصوت")}
       <SoundButton video={video} />
+      <button type="button" className={`${s.control} ${deviceKeyboard ? s.controlActive : ""}`}
+        aria-label="لوحة مفاتيح جهازي" aria-pressed={deviceKeyboard} title="لوحة مفاتيح جهازي"
+        disabled={!fresh}
+        onClick={() => {
+          const next = !deviceKeyboard;
+          setDeviceKeyboard(next);
+          if (next) textInput.current?.focus({ preventScroll: true });
+          else stage.current?.focus({ preventScroll: true });
+        }}>
+        <ControlIcon name="keyboard" /><span className={s.tooltip}>لوحة مفاتيح جهازي</span>
+      </button>
       <span className={s.divider} />
       <div className={s.clipboardAnchor}>
         <button type="button" className={s.control} aria-label="النسخ من الهاتف"

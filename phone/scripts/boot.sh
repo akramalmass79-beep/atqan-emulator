@@ -166,6 +166,18 @@ if [ "$EMULY_WRITABLE_SYSTEM" = "1" ]; then
   flags+=(-writable-system)
   echo "system: writable"
 fi
+# The SIM number Android reports. The runner writes phone.env from the server's saved
+# setting on every POST /boot and also passes EMULY_PHONE_NUMBER; autostart's early boot
+# reads the file. Only the validated shape reaches the emulator flag.
+PHONE_ENV="$HOME/emuly/phone.env"
+if [ -z "${EMULY_PHONE_NUMBER:-}" ] && [ -f "$PHONE_ENV" ]; then
+  # shellcheck disable=SC1090
+  source "$PHONE_ENV"
+fi
+if printf '%s' "${EMULY_PHONE_NUMBER:-}" | grep -Eq '^\+?[0-9]{7,15}$'; then
+  flags+=(-phone-number "$EMULY_PHONE_NUMBER")
+  echo "phone number: set"
+fi
 if [ "$MODE" = "resume" ]; then
   echo "note: resume requested; every boot is cold (issue #15)"
 fi

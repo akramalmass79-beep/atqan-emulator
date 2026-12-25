@@ -52,11 +52,15 @@ export type Phone = {
   /** 1 when the emulator boots with -writable-system (docs/writable-system-plan.md). */
   writable_system?: number;
   writable_system_at?: string | null;
+  /** User-chosen name; NULL shows the derived phone-… name. `name` already applies this. */
+  display_name?: string | null;
+  /** Number Android reports as its own; NULL is the emulator default. Not a real line. */
+  sim_number?: string | null;
 };
 
 const columns = `id, codespace_name, machine, state, state_detail, created_at, retention_at, idle_timeout_min,
   last_started_at, last_stopped_at, cores, retention_min, android_state, android_started_at, android_error, android_ready_at, boot_note, device_preset, play_store, last_activity_at, location, runner_version, writable_system, writable_system_at,
-  image_version, disk_free_mb, disk_total_mb, disk_checked_at,
+  image_version, disk_free_mb, disk_total_mb, disk_checked_at, display_name, sim_number,
   EXISTS(SELECT 1 FROM phone_keeps WHERE phone_id = phones.id) AS keeping,
   EXISTS(SELECT 1 FROM phone_setup_attempts WHERE phone_id = phones.id AND failed = 1) AS setup_failed`;
 
@@ -64,12 +68,12 @@ export async function listPhones(userId: number, database: DatabaseQueries = asy
   const rows = (await database.execute({ sql: `SELECT ${columns} FROM phones WHERE user_id = ? AND state != 'deleted'
     ORDER BY CASE WHEN state = 'running' THEN 0 WHEN state IN ('booting', 'pending', 'stopping') THEN 1 ELSE 2 END,
       COALESCE(last_started_at, last_stopped_at, created_at) DESC, id`, args: [userId] })).rows as unknown as Omit<Phone, "name">[];
-  return rows.map(row => ({ ...row, name: phoneName(row.id) }));
+  return rows.map(row => ({ ...row, name: row.display_name || phoneName(row.id) }));
 }
 
 export async function findPhone(userId: number, id: string): Promise<Phone | undefined> {
   const row = (await asyncDb().execute({ sql: `SELECT ${columns} FROM phones WHERE user_id = ? AND id = ? AND state != 'deleted'`, args: [userId, id] })).rows[0] as unknown as Omit<Phone, "name"> | undefined;
-  return row && { ...row, name: phoneName(row.id) };
+  return row && { ...row, name: row.display_name || phoneName(row.id) };
 }
 
 export function phoneCard(phone: Phone): PhoneRow {

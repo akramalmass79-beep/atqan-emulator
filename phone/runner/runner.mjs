@@ -36,7 +36,7 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, open, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -498,7 +498,7 @@ const routes = {
     busy: { viewers: scrcpy.viewers(), links: links.count(), work: requestsInFlight + lifecycleWork + fetches.active() + (adbBusy ? 1 : 0) + (boot || stopping ? 1 : 0),
       idle_ms: Date.now() - lastRequestAt } }),
 
-  "POST /boot": ({ diagnosticOperation, attempt, repairHome }) => {
+  "POST /boot": ({ diagnosticOperation, attempt, repairHome, phoneNumber }) => {
     if (stopSettled) { stopping = undefined; stopSettled = false; } else if (stopping) bootDuringStop = true;
     // Emuly sends its boot attempt id; a retry that joins this boot sends the newer one.
     if (typeof attempt === "string" && attempt.length <= 40) bootAttempt = attempt;
@@ -508,8 +508,13 @@ const routes = {
       // A new emulator makes every open scrcpy session invalid.
       scrcpy.closeAll();
       const operation = typeof diagnosticOperation === "string" && /^[a-f0-9]{32}$/.test(diagnosticOperation) ? diagnosticOperation : undefined;
+      // The SIM number Android reports (emulator -phone-number, boot.sh). The server sends the
+      // saved value on every boot; phone.env keeps it for autostart's early boot, which runs
+      // before this call. Only the validated shape is written, never raw input.
+      const simNumber = typeof phoneNumber === "string" && /^\+?\d{7,15}$/.test(phoneNumber) ? phoneNumber : "";
+      await writeFile(join(ROOT, "phone.env"), `EMULY_PHONE_NUMBER=${simNumber}\n`).catch(() => {});
       await run("bash", [join(ROOT, "scripts", "boot.sh")], { timeout: 600000,
-        env: { ...process.env, EMULY_DIAGNOSTICS: operation ? "1" : "0",
+        env: { ...process.env, EMULY_PHONE_NUMBER: simNumber, EMULY_DIAGNOSTICS: operation ? "1" : "0",
         // Emuly sends true only when a person started the phone from the dashboard (boot.sh, empty home screen check).
         EMULY_REPAIR_HOME: repairHome === true ? "1" : "0", PH_OPERATION_ID: operation ?? "disabled" } });
       bootNote = await readBootNote();

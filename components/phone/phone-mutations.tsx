@@ -84,6 +84,10 @@ export function NewPhone({ usage, stopped = 0 }: { usage: Usage; stopped?: numbe
           {stopped === 1 ? "هاتف متوقف واحد يستخدم" : `${stopped} هواتف متوقفة تستخدم`} التخزين.{" "}
           <InfoTip label="حول التخزين">يحتسب GitHub تخزين مساحات Codespaces المتوقفة. احذف الهواتف التي لا تحتاجها.</InfoTip>
         </p>}
+        <label>
+          <span>اسم الهاتف <small>(اختياري)</small></span>
+          <input name="displayName" maxLength={40} placeholder="مثال: هاتف العمل" autoComplete="off" />
+        </label>
         <fieldset className={s.idleField}>
           <legend>نوع الهاتف</legend>
           <div className={s.idleChoices} role="radiogroup">

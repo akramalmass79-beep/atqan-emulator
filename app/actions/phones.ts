@@ -11,6 +11,7 @@ import { GitHubError } from "../../lib/github/github";
 import { PhoneInputError, redact } from "../../lib/phone/phone-mutations";
 import { DEFAULT_DEVICE_PRESET, devicePreset } from "../../lib/shared/device-presets";
 import { PHONE_ID } from "../../lib/shared/phone-name";
+import { parseDisplayName, parseSimNumber } from "../../lib/shared/phone-settings";
 import { RateLimitError } from "../../lib/data/rate-limit";
 import { asyncDb } from "../../lib/data/async-db";
 import { saveAllowance, userSettings } from "../../lib/data/usage";
@@ -22,7 +23,7 @@ import { findPhone } from "../../lib/phone/phones";
 import { failedToStart } from "../../lib/phone/failed-start";
 import { recordAgentPhoneDeletion } from "../../lib/data/phone-deletions";
 
-const ACTIONS = new Set(["stopAll", "create", "start", "stop", "keep", "retryBoot", "delete"]);
+const ACTIONS = new Set(["stopAll", "create", "start", "stop", "keep", "retryBoot", "delete", "rename", "simNumber"]);
 
 /** The status and error code that a /v1 route would give for this failure. */
 function actionOutcome(error: unknown): { status: number; error?: string } {
@@ -61,12 +62,14 @@ export async function mutatePhone(_previous: MutationResult, form: FormData): Pr
       const minutes = parseIdle(idle);
       if (minutes === null) throw new PhoneInputError(`Enter an idle timeout from ${IDLE_MIN} to ${IDLE_MAX} minutes.`);
       const playStore = form.get("playStore") === "1";
+      const displayName = parseDisplayName(form.get("displayName") ?? "");
+      if (displayName === undefined) throw new PhoneInputError("اسم الهاتف يجب أن يكون 40 حرفًا أو أقل.");
       id = await phoneControl().create(user.id, {
         ...templateRepository(playStore), machine: PHONE_MACHINE.name, idleTimeoutMin: minutes, playStore,
         devicePreset: devicePreset(form.get("devicePreset"))?.id ?? DEFAULT_DEVICE_PRESET,
         clientIp: clientIp(new Request("http://action", { headers: await headers() })),
         // The New phone button: a person waits, so an empty home screen gets one Android restart.
-        homeRepair: true,
+        homeRepair: true, displayName,
       });
       message = "Phone created. GitHub is preparing the codespace.";
     } else if (operation === "start" || operation === "stop" || operation === "keep" || operation === "retryBoot") {
@@ -77,6 +80,25 @@ export async function mutatePhone(_previous: MutationResult, form: FormData): Pr
         : operation === "start" ? phoneControl().start(user.id, id, true) : phoneControl()[operation](user.id, id));
       message = operation === "retryBoot" ? "Android boot requested." : operation === "keep" ? "Keep it started. The phone stops again when GitHub is available. Check Activity for progress."
         : operation === "stop" ? "Stop requested. Android saves its state, then GitHub stops the codespace. The status changes to stopped when it finishes." : "Wake requested. Check Activity for progress.";
+    } else if (operation === "rename" || operation === "simNumber") {
+      const value = form.get("phoneId");
+      if (typeof value !== "string" || !PHONE_ID.test(value)) throw new PhoneInputError("Invalid phone ID");
+      id = value;
+      if (operation === "rename") {
+        const name = parseDisplayName(form.get("displayName") ?? "");
+        if (name === undefined) throw new PhoneInputError("اسم الهاتف يجب أن يكون 40 حرفًا أو أقل.");
+        const changed = await asyncDb().execute({ sql: "UPDATE phones SET display_name = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [name, user.id, id] });
+        if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
+        message = name ? `صار اسم الهاتف «${name}».` : "رجع اسم الهاتف إلى الاسم الافتراضي.";
+      } else {
+        const number = parseSimNumber(form.get("simNumber") ?? "");
+        if (number === undefined) throw new PhoneInputError("أدخل رقمًا من 7 إلى 15 رقمًا، ويمكن أن يبدأ بـ +.");
+        const changed = await asyncDb().execute({ sql: "UPDATE phones SET sim_number = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [number, user.id, id] });
+        if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
+        message = number
+          ? "حُفظ الرقم. سيظهر داخل Android عند إقلاعه التالي: أوقف الهاتف وشغّله، وكرّر مرة أخرى إن لم يظهر."
+          : "حُذف الرقم المخصص. سيرجع الرقم الافتراضي عند إقلاع Android التالي بعد إيقاف وتشغيل.";
+      }
     } else if (operation === "delete") {
       const value = form.get("phoneId");
       if (typeof value !== "string" || !PHONE_ID.test(value)) throw new PhoneInputError("Invalid phone ID");

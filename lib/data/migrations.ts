@@ -679,4 +679,9 @@ export const MIGRATIONS = [
   `CREATE INDEX phones_running ON phones(state, user_id) WHERE state = 'running';`,
   // Diagnostic writes check that the run still belongs to a live phone.
   `CREATE INDEX phones_diagnostic_run ON phones(diagnostic_run_id) WHERE state != 'deleted';`,
+  // User-chosen display name (NULL: the derived phone-… name) and the SIM number Android
+  // reports (NULL: the emulator default). The number reaches boot.sh as -phone-number
+  // through the runner /boot payload (lib/shared/phone-settings.ts validates both).
+  `ALTER TABLE phones ADD COLUMN display_name TEXT;`,
+  `ALTER TABLE phones ADD COLUMN sim_number TEXT;`,
 ];

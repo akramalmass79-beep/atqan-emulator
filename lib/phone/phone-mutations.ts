@@ -139,10 +139,12 @@ export function createPhoneService({ database, github, clock = Date.now, maxPhon
       let codespaceName: string | undefined;
       // Only a phone a person started from the dashboard may restart Android for an empty home screen.
       let repairHome = false;
+      let simNumber: string | null = null;
       const claimed = await transaction(database, async queries => {
         if (await busy.held(id, queries)) return false;
-        const before = (await queries.execute({ sql: "SELECT android_state, android_started_at, codespace_name, home_repair FROM phones WHERE user_id = ? AND id = ?", args: [userId, id] })).rows[0];
+        const before = (await queries.execute({ sql: "SELECT android_state, android_started_at, codespace_name, home_repair, sim_number FROM phones WHERE user_id = ? AND id = ?", args: [userId, id] })).rows[0];
         repairHome = Number(before?.home_repair) === 1;
+        simNumber = typeof before?.sim_number === "string" ? before.sim_number : null;
         if (typeof before?.codespace_name === "string") codespaceName = before.codespace_name;
         // A retry joins a boot that is still running; keep its first start time for the total.
         const joining = before?.android_state === "booting" && typeof before.android_started_at === "string";
@@ -170,7 +172,7 @@ export function createPhoneService({ database, github, clock = Date.now, maxPhon
       try {
         await diagnostics.scope(operationId, () => measure("android_boot", async () => {
           // The attempt id lets the runner tag its push event with this boot (runner-events.ts).
-          const result = await runner(userId, id, "/boot", { attempt: started, repairHome, ...(operationId ? { diagnosticOperation: operationId } : {}) });
+          const result = await runner(userId, id, "/boot", { attempt: started, repairHome, phoneNumber: simNumber, ...(operationId ? { diagnosticOperation: operationId } : {}) });
           // Each failure carries a diagnosticCode, so android_boot records say why, not unknown_failure.
           const reply = await result.json().catch((error: unknown) => {
             throw Object.assign(error instanceof Error ? error : new Error("Bad /boot reply."), { diagnosticCode: "invalid_reply" });
@@ -934,7 +936,7 @@ export function createPhoneService({ database, github, clock = Date.now, maxPhon
     remove,
     autoKeep: (userId: number, id: string) => keep(userId, id, true),
     machines: (userId: number, repository: string) => github.machines(userId, repository),
-    async create(userId: number, input: { repository: string; repositoryId: number; machine?: string; idleTimeoutMin: number; devcontainerPath?: string; ref?: string; devicePreset?: string; playStore?: boolean; clientIp?: string; homeRepair?: boolean }) {
+    async create(userId: number, input: { repository: string; repositoryId: number; machine?: string; idleTimeoutMin: number; devcontainerPath?: string; ref?: string; devicePreset?: string; playStore?: boolean; clientIp?: string; homeRepair?: boolean; displayName?: string | null }) {
       if (input.devicePreset !== undefined && !devicePreset(input.devicePreset)) throw new PhoneInputError("Choose a valid phone type.");
       if (!/^[\w.-]+\/[\w.-]+$/.test(input.repository) || !Number.isSafeInteger(input.repositoryId)
         || input.repositoryId <= 0 || !validIdle(input.idleTimeoutMin)
@@ -961,7 +963,7 @@ export function createPhoneService({ database, github, clock = Date.now, maxPhon
           if (count >= maxPhones) throw new PhoneStateError("limit_reached", `You can have up to ${maxPhones} ${maxPhones === 1 ? "phone" : "phones"} here. Delete a phone to make another.`);
         }
         await queries.execute({ sql: `INSERT INTO phones (id, user_id, codespace_name, repo_full_name, machine, state,
-          created_at, idle_timeout_min, provider_idle_min, retention_min, device_preset, play_store, home_repair) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 43200, ?, ?, ?)`, args: [id, userId, `pending:${id}`, input.repository, input.machine ?? "Choosing machine", iso(), input.idleTimeoutMin, PROVIDER_IDLE_MIN, input.devicePreset ?? DEFAULT_DEVICE_PRESET, input.playStore ? 1 : 0, input.homeRepair ? 1 : 0] });
+          created_at, idle_timeout_min, provider_idle_min, retention_min, device_preset, play_store, home_repair, display_name) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, 43200, ?, ?, ?, ?)`, args: [id, userId, `pending:${id}`, input.repository, input.machine ?? "Choosing machine", iso(), input.idleTimeoutMin, PROVIDER_IDLE_MIN, input.devicePreset ?? DEFAULT_DEVICE_PRESET, input.playStore ? 1 : 0, input.homeRepair ? 1 : 0, input.displayName ?? null] });
         await queries.execute({ sql: `INSERT INTO phone_creations (phone_id, display_name, outcome, requested_at)
           VALUES (?, ?, 'unconfirmed', ?)`, args: [id, id, iso()] });
       });

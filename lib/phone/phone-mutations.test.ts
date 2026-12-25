@@ -1004,8 +1004,10 @@ test("setup boots Android once, persists failures until Retry boot, and records 
       assert.equal(path, "/boot");
       // The boot attempt id: the runner tags its push event with it (runner-events.ts).
       // repairHome: false for the synced first boot, true after the dashboard's Retry boot (phones.home_repair).
-      assert.deepEqual(Object.keys(body ?? {}), ["attempt", "repairHome"]);
+      assert.deepEqual(Object.keys(body ?? {}), ["attempt", "repairHome", "phoneNumber"]);
       assert.equal(body?.repairHome, boots > 0);
+      // The saved SIM number rides the boot payload; NULL until the user sets one.
+      assert.equal(body?.phoneNumber, boots > 0 ? "+967774977606" : null);
       const attempt = (await f.asyncDatabase.execute("SELECT android_started_at FROM phones WHERE id = 'phone-aaaa'")).rows[0]?.android_started_at;
       assert.equal(body?.attempt, attempt);
       boots++;
@@ -1026,6 +1028,7 @@ test("setup boots Android once, persists failures until Retry boot, and records 
     await service.sync(1);
     assert.equal(boots, 1, "failed boots need an explicit retry");
     boot = Promise.withResolvers<Response>();
+    f.database.prepare("UPDATE phones SET sim_number = '+967774977606' WHERE id = 'phone-aaaa'").run();
     await service.retryBoot(1, "phone-aaaa");
     await assert.rejects(service.retryBoot(2, "phone-aaaa"), /Phone not found/);
     await assert.rejects(service.retryBoot(1, "phone-aaaa"), /Wait until/);
