@@ -569,6 +569,13 @@ const routes = {
       if (await booted() && applied !== identity.phoneNumber && (identity.phoneNumber || applied !== undefined)) {
         console.log("identity: SIM number changed since emulator start, restarting Android once");
         await script("stop.sh").catch(() => {});
+        // Identity must never fail a boot: if Android is still up after the stop attempt,
+        // keep it (old number) instead of joining a half-dead emulator and failing fast.
+        if (await booted()) {
+          console.log("identity: emulator did not stop; keeping the running Android");
+          await applyIdentity(identity).catch(() => {});
+          return { booted: true, seconds: Math.round((Date.now() - start) / 1000) };
+        }
       }
       await run("bash", [join(ROOT, "scripts", "boot.sh")], { timeout: 600000,
         env: { ...process.env, EMULY_PHONE_NUMBER: identity.phoneNumber, EMULY_LOCALE: identity.locale,
