@@ -493,12 +493,62 @@ const talkback = createTalkback({ adb, adbPath: ADB, espeakApk: join(ROOT, "runn
   // A recording keeps the log reader alive, so its subtitles get the lines that adb taps make too.
   keepReading: () => recorder.recording() });
 
+// Per-phone Android identity (name, SIM number, locale, timezone, GPS) from the server's saved
+// settings (lib/shared/phone-settings.ts). Only validated shapes are written or passed to adb;
+// the device name travels base64 in phone.env so boot.sh can source the file safely.
+const LOCALES = new Set(["ar-YE", "ar-SA", "ar-EG", "ar-AE", "ar", "en-US"]);
+const TIMEZONES = new Set(["Asia/Aden", "Asia/Riyadh", "Asia/Dubai", "Africa/Cairo", "Asia/Qatar", "Asia/Kuwait", "Europe/London", "America/New_York"]);
+function phoneIdentity(body = {}) {
+  const coord = (value, limit, fallback) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit ? value : fallback;
+  const name = typeof body.deviceName === "string" ? body.deviceName.trim().replace(/\s+/g, " ") : "";
+  return {
+    phoneNumber: typeof body.phoneNumber === "string" && /^\+?\d{7,15}$/.test(body.phoneNumber) ? body.phoneNumber : "",
+    deviceName: name && [...name].length <= 40 && !/["'`$\\;&|<>()\n\r]/.test(name) ? name : "",
+    locale: LOCALES.has(body.locale) ? body.locale : "ar-YE",
+    timezone: TIMEZONES.has(body.timezone) ? body.timezone : "Asia/Aden",
+    geoLat: coord(body.geoLat, 90, 12.7855),
+    geoLng: coord(body.geoLng, 180, 45.0187),
+  };
+}
+async function writePhoneEnv(identity) {
+  const lines = [
+    `EMULY_PHONE_NUMBER=${identity.phoneNumber}`,
+    `EMULY_DEVICE_NAME_B64=${Buffer.from(identity.deviceName, "utf8").toString("base64")}`,
+    `EMULY_LOCALE=${identity.locale}`,
+    `EMULY_TIMEZONE=${identity.timezone}`,
+    `EMULY_GEO_LAT=${identity.geoLat}`,
+    `EMULY_GEO_LNG=${identity.geoLng}`,
+  ];
+  await writeFile(join(ROOT, "phone.env"), lines.join("\n") + "\n").catch(() => {});
+}
+/** The SIM number the running emulator was actually started with (boot.sh records it). */
+async function appliedPhoneNumber() {
+  return readFile(join(ROOT, "phone.applied"), "utf8").then(text => text.trim(), () => undefined);
+}
+/** Apply identity inside a booted Android. Best effort: each setting is independent. */
+async function applyIdentity(identity) {
+  if (!await booted()) return false;
+  const shell = args => adb(["shell", ...args], { timeout: 15000 }).catch(() => {});
+  if (identity.deviceName) {
+    // adb shell re-parses on the device; single-quote the name (quotes are rejected above).
+    await shell(["settings", "put", "global", "device_name", `'${identity.deviceName}'`]);
+    await shell(["settings", "put", "secure", "bluetooth_name", `'${identity.deviceName}'`]);
+  }
+  await shell(["setprop", "persist.sys.locale", identity.locale]);
+  await shell(["settings", "put", "system", "system_locales", identity.locale]);
+  await shell(["setprop", "persist.sys.timezone", identity.timezone]);
+  await shell(["settings", "put", "global", "time_zone", identity.timezone]);
+  await shell(["settings", "put", "global", "auto_time_zone", "0"]);
+  await adb(["emu", "geo", "fix", String(identity.geoLng), String(identity.geoLat)], { timeout: 15000 }).catch(() => {});
+  return true;
+}
+
 const routes = {
   "GET /health": async () => ({ ok: true, version: RUNNER_VERSION, key: await runnerKey.fingerprint(), scripts: SCRIPTS_VERSION, capabilities: ["appsInventory", "apkUpload", "urlInstall", "appLaunch", "clipboard", "adbPassthrough", "adbFiles", "unicodeText", "links", "netCheck", "sharedStream", "directStream", "agentStream", "directUpload", "directChunk", "pushEvents", "frameGrid", "recordingTimeline", "screenshotScale", "fileFetch", "uiTree", "egress", "appReset", "systemWrite", "talkback"], play_store: await playStoreImage(), avd: "t", api_level: 36, booted: await booted(), ...await hostInfo.fields(), ...(bootNote ? { boot_note: bootNote } : {}),
     busy: { viewers: scrcpy.viewers(), links: links.count(), work: requestsInFlight + lifecycleWork + fetches.active() + (adbBusy ? 1 : 0) + (boot || stopping ? 1 : 0),
       idle_ms: Date.now() - lastRequestAt } }),
 
-  "POST /boot": ({ diagnosticOperation, attempt, repairHome, phoneNumber }) => {
+  "POST /boot": ({ diagnosticOperation, attempt, repairHome, ...identityBody }) => {
     if (stopSettled) { stopping = undefined; stopSettled = false; } else if (stopping) bootDuringStop = true;
     // Emuly sends its boot attempt id; a retry that joins this boot sends the newer one.
     if (typeof attempt === "string" && attempt.length <= 40) bootAttempt = attempt;
@@ -508,16 +558,27 @@ const routes = {
       // A new emulator makes every open scrcpy session invalid.
       scrcpy.closeAll();
       const operation = typeof diagnosticOperation === "string" && /^[a-f0-9]{32}$/.test(diagnosticOperation) ? diagnosticOperation : undefined;
-      // The SIM number Android reports (emulator -phone-number, boot.sh). The server sends the
-      // saved value on every boot; phone.env keeps it for autostart's early boot, which runs
-      // before this call. Only the validated shape is written, never raw input.
-      const simNumber = typeof phoneNumber === "string" && /^\+?\d{7,15}$/.test(phoneNumber) ? phoneNumber : "";
-      await writeFile(join(ROOT, "phone.env"), `EMULY_PHONE_NUMBER=${simNumber}\n`).catch(() => {});
+      // The saved identity (name, SIM number, locale, timezone, GPS). phone.env keeps it for
+      // autostart's early boot, which runs before this call. That early boot may already have
+      // started Android with the previous SIM number (or the emulator default): -phone-number
+      // only counts at emulator start, so a mismatch restarts the emulator once here instead
+      // of leaving the wrong number until the user's next stop/start.
+      const identity = phoneIdentity(identityBody);
+      await writePhoneEnv(identity);
+      const applied = await appliedPhoneNumber();
+      if (await booted() && applied !== identity.phoneNumber && (identity.phoneNumber || applied !== undefined)) {
+        console.log("identity: SIM number changed since emulator start, restarting Android once");
+        await script("stop.sh").catch(() => {});
+      }
       await run("bash", [join(ROOT, "scripts", "boot.sh")], { timeout: 600000,
-        env: { ...process.env, EMULY_PHONE_NUMBER: simNumber, EMULY_DIAGNOSTICS: operation ? "1" : "0",
+        env: { ...process.env, EMULY_PHONE_NUMBER: identity.phoneNumber, EMULY_LOCALE: identity.locale,
+        EMULY_TIMEZONE: identity.timezone, EMULY_GEO_LAT: String(identity.geoLat), EMULY_GEO_LNG: String(identity.geoLng),
+        EMULY_DEVICE_NAME_B64: Buffer.from(identity.deviceName, "utf8").toString("base64"),
+        EMULY_DIAGNOSTICS: operation ? "1" : "0",
         // Emuly sends true only when a person started the phone from the dashboard (boot.sh, empty home screen check).
         EMULY_REPAIR_HOME: repairHome === true ? "1" : "0", PH_OPERATION_ID: operation ?? "disabled" } });
       bootNote = await readBootNote();
+      await applyIdentity(identity).catch(() => {});
       apps.resume();
       talkback.reset();
       // A new emulator has no adb reverse rules. Put back the links of this runner.
@@ -528,6 +589,18 @@ const routes = {
       return { booted: await booted(), seconds: Math.round((Date.now() - start) / 1000), ...(bootNote ? { note: bootNote } : {}) };
     }).then(result => { pushBoot(result.booted); return result; }, error => { pushBoot(false); throw error; })
       .finally(() => { boot = undefined; });
+  },
+
+  // POST /settings: the user saved identity settings while the phone may be running. Name,
+  // locale, timezone and GPS apply inside Android now; the SIM number needs an emulator
+  // restart, which the next /boot does by itself when it sees the mismatch.
+  "POST /settings": async body => {
+    const identity = phoneIdentity(body);
+    await writePhoneEnv(identity);
+    const appliedNow = await applyIdentity(identity).catch(() => false);
+    const applied = await appliedPhoneNumber();
+    return { ok: true, applied: appliedNow,
+      sim_restart_needed: appliedNow && applied !== identity.phoneNumber };
   },
 
   // GitHub's port forward ends a request after about 100 s, but stop.sh may wait 120 s for qemu.

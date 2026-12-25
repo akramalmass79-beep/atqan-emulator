@@ -11,7 +11,9 @@ import { GitHubError } from "../../lib/github/github";
 import { PhoneInputError, redact } from "../../lib/phone/phone-mutations";
 import { DEFAULT_DEVICE_PRESET, devicePreset } from "../../lib/shared/device-presets";
 import { PHONE_ID } from "../../lib/shared/phone-name";
-import { parseDisplayName, parseSimNumber } from "../../lib/shared/phone-settings";
+import { parseDisplayName, parseSimNumber, parseLocale, parseTimezone, parseGeo, phoneIdentity } from "../../lib/shared/phone-settings";
+import { phoneName } from "../../lib/shared/phone-name";
+import { runnerRequest } from "../../lib/phone/phone-runner";
 import { RateLimitError } from "../../lib/data/rate-limit";
 import { asyncDb } from "../../lib/data/async-db";
 import { saveAllowance, userSettings } from "../../lib/data/usage";
@@ -23,7 +25,7 @@ import { findPhone } from "../../lib/phone/phones";
 import { failedToStart } from "../../lib/phone/failed-start";
 import { recordAgentPhoneDeletion } from "../../lib/data/phone-deletions";
 
-const ACTIONS = new Set(["stopAll", "create", "start", "stop", "keep", "retryBoot", "delete", "rename", "simNumber"]);
+const ACTIONS = new Set(["stopAll", "create", "start", "stop", "keep", "retryBoot", "delete", "rename", "simNumber", "locale", "timezone", "geo"]);
 
 /** The status and error code that a /v1 route would give for this failure. */
 function actionOutcome(error: unknown): { status: number; error?: string } {
@@ -80,7 +82,7 @@ export async function mutatePhone(_previous: MutationResult, form: FormData): Pr
         : operation === "start" ? phoneControl().start(user.id, id, true) : phoneControl()[operation](user.id, id));
       message = operation === "retryBoot" ? "Android boot requested." : operation === "keep" ? "Keep it started. The phone stops again when GitHub is available. Check Activity for progress."
         : operation === "stop" ? "Stop requested. Android saves its state, then GitHub stops the codespace. The status changes to stopped when it finishes." : "Wake requested. Check Activity for progress.";
-    } else if (operation === "rename" || operation === "simNumber") {
+    } else if (operation === "rename" || operation === "simNumber" || operation === "locale" || operation === "timezone" || operation === "geo") {
       const value = form.get("phoneId");
       if (typeof value !== "string" || !PHONE_ID.test(value)) throw new PhoneInputError("Invalid phone ID");
       id = value;
@@ -89,16 +91,42 @@ export async function mutatePhone(_previous: MutationResult, form: FormData): Pr
         if (name === undefined) throw new PhoneInputError("اسم الهاتف يجب أن يكون 40 حرفًا أو أقل.");
         const changed = await asyncDb().execute({ sql: "UPDATE phones SET display_name = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [name, user.id, id] });
         if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
-        message = name ? `صار اسم الهاتف «${name}».` : "رجع اسم الهاتف إلى الاسم الافتراضي.";
-      } else {
+        message = name ? `صار اسم الهاتف «${name}»، وسيظهر في «حول الجهاز» داخل Android.` : "رجع اسم الهاتف إلى الاسم الافتراضي داخل Android أيضًا.";
+      } else if (operation === "simNumber") {
         const number = parseSimNumber(form.get("simNumber") ?? "");
         if (number === undefined) throw new PhoneInputError("أدخل رقمًا من 7 إلى 15 رقمًا، ويمكن أن يبدأ بـ +.");
         const changed = await asyncDb().execute({ sql: "UPDATE phones SET sim_number = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [number, user.id, id] });
         if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
         message = number
-          ? "حُفظ الرقم. سيظهر داخل Android عند إقلاعه التالي: أوقف الهاتف وشغّله، وكرّر مرة أخرى إن لم يظهر."
-          : "حُذف الرقم المخصص. سيرجع الرقم الافتراضي عند إقلاع Android التالي بعد إيقاف وتشغيل.";
+          ? "حُفظ الرقم. إن كان الهاتف يعمل فأعد تشغيل Android (إيقاف ثم تشغيل) وسيظهر الرقم الجديد في «حول الجهاز» دون تكرار."
+          : "حُذف الرقم المخصص. سيرجع الرقم الافتراضي بعد إيقاف Android وتشغيله.";
+      } else if (operation === "locale") {
+        const locale = parseLocale(form.get("locale"));
+        if (!locale) throw new PhoneInputError("اختر لغة من القائمة.");
+        const changed = await asyncDb().execute({ sql: "UPDATE phones SET locale = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [locale, user.id, id] });
+        if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
+        message = "حُفظت اللغة. تسري كاملة عند إقلاع Android التالي، وقد تتغير بعض الشاشات فورًا إن كان الهاتف يعمل.";
+      } else if (operation === "timezone") {
+        const timezone = parseTimezone(form.get("timezone"));
+        if (!timezone) throw new PhoneInputError("اختر منطقة زمنية من القائمة.");
+        const changed = await asyncDb().execute({ sql: "UPDATE phones SET timezone = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [timezone, user.id, id] });
+        if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
+        message = "حُفظت المنطقة الزمنية وتسري على الهاتف العامل فورًا، وعلى كل إقلاع تالٍ.";
+      } else {
+        const geo = parseGeo(form.get("geoLat"), form.get("geoLng"));
+        if (!geo) throw new PhoneInputError("أدخل خط عرض بين -90 و90 وخط طول بين -180 و180.");
+        const changed = await asyncDb().execute({ sql: "UPDATE phones SET geo_lat = ?, geo_lng = ? WHERE user_id = ? AND id = ? AND state != 'deleted'", args: [geo.lat, geo.lng, user.id, id] });
+        if (!changed.rowsAffected) throw new PhoneInputError("الهاتف غير موجود.");
+        message = "حُفظ موقع GPS ويسري على الهاتف العامل فورًا، وعلى كل إقلاع تالٍ.";
       }
+      // Best effort: push the saved identity to a running phone now (name/locale/timezone/GPS
+      // apply inside Android at once; the SIM number applies at the next emulator start).
+      try {
+        const stored = await findPhone(user.id, id);
+        if (stored && (stored.state === "running" || stored.state === "booting")) {
+          await runnerRequest(user.id, id, "/settings", { ...phoneIdentity(stored, phoneName(id)) });
+        }
+      } catch { /* saved in the database; the next boot applies it */ }
     } else if (operation === "delete") {
       const value = form.get("phoneId");
       if (typeof value !== "string" || !PHONE_ID.test(value)) throw new PhoneInputError("Invalid phone ID");

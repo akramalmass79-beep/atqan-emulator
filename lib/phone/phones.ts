@@ -56,11 +56,18 @@ export type Phone = {
   display_name?: string | null;
   /** Number Android reports as its own; NULL is the emulator default. Not a real line. */
   sim_number?: string | null;
+  /** Android system locale; NULL is ar-YE. */
+  locale?: string | null;
+  /** Android timezone; NULL is Asia/Aden. */
+  timezone?: string | null;
+  /** GPS coordinates Android reports; NULL is Aden, Yemen. */
+  geo_lat?: number | null;
+  geo_lng?: number | null;
 };
 
 const columns = `id, codespace_name, machine, state, state_detail, created_at, retention_at, idle_timeout_min,
   last_started_at, last_stopped_at, cores, retention_min, android_state, android_started_at, android_error, android_ready_at, boot_note, device_preset, play_store, last_activity_at, location, runner_version, writable_system, writable_system_at,
-  image_version, disk_free_mb, disk_total_mb, disk_checked_at, display_name, sim_number,
+  image_version, disk_free_mb, disk_total_mb, disk_checked_at, display_name, sim_number, locale, timezone, geo_lat, geo_lng,
   EXISTS(SELECT 1 FROM phone_keeps WHERE phone_id = phones.id) AS keeping,
   EXISTS(SELECT 1 FROM phone_setup_attempts WHERE phone_id = phones.id AND failed = 1) AS setup_failed`;
 

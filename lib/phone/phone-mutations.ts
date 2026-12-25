@@ -20,6 +20,8 @@ import { createDiagnostics, measure, newDiagnosticId } from "../diagnostics/diag
 import { createStateCounts, stateErrorOf, type StateReason } from "../diagnostics/state-usage.ts";
 import { publicAddress } from "../webhooks/webhook-security.ts";
 import { RUNNER_VERSION } from "../../phone/runner/contracts.mjs";
+import { phoneIdentity, type PhoneIdentity } from "../shared/phone-settings.ts";
+import { phoneName } from "../shared/phone-name.ts";
 
 type GitHub = ReturnType<typeof createGitHubClient>;
 type StoredPhone = {
@@ -139,12 +141,12 @@ export function createPhoneService({ database, github, clock = Date.now, maxPhon
       let codespaceName: string | undefined;
       // Only a phone a person started from the dashboard may restart Android for an empty home screen.
       let repairHome = false;
-      let simNumber: string | null = null;
+      let identity: PhoneIdentity | undefined;
       const claimed = await transaction(database, async queries => {
         if (await busy.held(id, queries)) return false;
-        const before = (await queries.execute({ sql: "SELECT android_state, android_started_at, codespace_name, home_repair, sim_number FROM phones WHERE user_id = ? AND id = ?", args: [userId, id] })).rows[0];
+        const before = (await queries.execute({ sql: "SELECT android_state, android_started_at, codespace_name, home_repair, display_name, sim_number, locale, timezone, geo_lat, geo_lng FROM phones WHERE user_id = ? AND id = ?", args: [userId, id] })).rows[0];
         repairHome = Number(before?.home_repair) === 1;
-        simNumber = typeof before?.sim_number === "string" ? before.sim_number : null;
+        identity = phoneIdentity((before ?? {}) as Parameters<typeof phoneIdentity>[0], phoneName(id));
         if (typeof before?.codespace_name === "string") codespaceName = before.codespace_name;
         // A retry joins a boot that is still running; keep its first start time for the total.
         const joining = before?.android_state === "booting" && typeof before.android_started_at === "string";
@@ -172,7 +174,7 @@ export function createPhoneService({ database, github, clock = Date.now, maxPhon
       try {
         await diagnostics.scope(operationId, () => measure("android_boot", async () => {
           // The attempt id lets the runner tag its push event with this boot (runner-events.ts).
-          const result = await runner(userId, id, "/boot", { attempt: started, repairHome, phoneNumber: simNumber, ...(operationId ? { diagnosticOperation: operationId } : {}) });
+          const result = await runner(userId, id, "/boot", { attempt: started, repairHome, ...(identity ?? phoneIdentity({}, phoneName(id))), ...(operationId ? { diagnosticOperation: operationId } : {}) });
           // Each failure carries a diagnosticCode, so android_boot records say why, not unknown_failure.
           const reply = await result.json().catch((error: unknown) => {
             throw Object.assign(error instanceof Error ? error : new Error("Bad /boot reply."), { diagnosticCode: "invalid_reply" });

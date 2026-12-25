@@ -684,4 +684,10 @@ export const MIGRATIONS = [
   // through the runner /boot payload (lib/shared/phone-settings.ts validates both).
   `ALTER TABLE phones ADD COLUMN display_name TEXT;`,
   `ALTER TABLE phones ADD COLUMN sim_number TEXT;`,
+  // Per-phone Android identity/locale/location (lib/shared/phone-settings.ts). NULL means the
+  // defaults: ar-YE, Asia/Aden, Aden GPS. Applied by the runner at boot and on save.
+  `ALTER TABLE phones ADD COLUMN locale TEXT;`,
+  `ALTER TABLE phones ADD COLUMN timezone TEXT;`,
+  `ALTER TABLE phones ADD COLUMN geo_lat REAL;`,
+  `ALTER TABLE phones ADD COLUMN geo_lng REAL;`,
 ];
