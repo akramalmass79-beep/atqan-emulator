@@ -46,24 +46,17 @@ if qemu_running; then
   # Check first, so an already booted phone returns at once. No ph_begin here: the
   # boot that owns qemu writes the boot progress records.
   # Check every second: the old 5 s step added up to 5 s to every ready time.
-  died=0
   for _ in $(seq 1 600); do
     if boot_completed; then
       joined=1; break
     fi
-    qemu_running || { died=1; break; }
+    qemu_running || { echo "EMULATOR DIED while joining. Last log:"; tail -20 "$LOG" 2>/dev/null || true; exit 1; }
     sleep 1
   done
-  if [ "$joined" = 1 ]; then
-    hide_anr_dialogs
-    echo "BOOTED (joined): adb -s emulator-$PORT"
-    exit 0
-  fi
-  # The emulator we joined died (for example an early autostart boot killed while setup
-  # replaced the runner). That is not this boot's failure: fall through and boot fresh
-  # below instead of reporting "Android boot failed" within the minute.
-  [ "$died" = 1 ] || { echo "TIMEOUT: emulator did not finish booting."; exit 1; }
-  echo "note: joined emulator died; booting fresh. Last log:"; tail -20 "$LOG" 2>/dev/null || true
+  [ "$joined" = 1 ] || { echo "TIMEOUT: emulator did not finish booting."; exit 1; }
+  hide_anr_dialogs
+  echo "BOOTED (joined): adb -s emulator-$PORT"
+  exit 0
 fi
 
 # Written only when the empty home screen check below acts. The runner reads it after boot.sh (runner.mjs).
@@ -173,32 +166,18 @@ if [ "$EMULY_WRITABLE_SYSTEM" = "1" ]; then
   flags+=(-writable-system)
   echo "system: writable"
 fi
-# The phone identity the user saved (name, SIM number, locale, timezone, GPS). The runner
-# writes phone.env on every POST /boot and POST /settings and passes the same values in the
-# environment; autostart's early boot reads the file. Only validated shapes reach the flags.
-# Defaults: Arabic (Yemen) and Aden time, so a new phone starts Arabic.
+# The SIM number Android reports. The runner writes phone.env from the server's saved
+# setting on every POST /boot and also passes EMULY_PHONE_NUMBER; autostart's early boot
+# reads the file. Only the validated shape reaches the emulator flag.
 PHONE_ENV="$HOME/emuly/phone.env"
-if [ -f "$PHONE_ENV" ]; then
-  # Environment (a fresh POST /boot) wins over the file (the last saved values).
-  saved_number="${EMULY_PHONE_NUMBER:-}" saved_locale="${EMULY_LOCALE:-}" saved_tz="${EMULY_TIMEZONE:-}"
-  # Identity must never fail a boot: a damaged phone.env is ignored, defaults apply.
+if [ -z "${EMULY_PHONE_NUMBER:-}" ] && [ -f "$PHONE_ENV" ]; then
   # shellcheck disable=SC1090
-  source "$PHONE_ENV" || true
-  [ -z "$saved_number" ] || EMULY_PHONE_NUMBER="$saved_number"
-  [ -z "$saved_locale" ] || EMULY_LOCALE="$saved_locale"
-  [ -z "$saved_tz" ] || EMULY_TIMEZONE="$saved_tz"
+  source "$PHONE_ENV"
 fi
-EMULY_LOCALE="${EMULY_LOCALE:-ar-YE}"
-EMULY_TIMEZONE="${EMULY_TIMEZONE:-Asia/Aden}"
 if printf '%s' "${EMULY_PHONE_NUMBER:-}" | grep -Eq '^\+?[0-9]{7,15}$'; then
   flags+=(-phone-number "$EMULY_PHONE_NUMBER")
   echo "phone number: set"
 fi
-# No -prop persist.sys.* flags: the emulator only supports qemu.* properties there
-# ("WARNING: unexpected '-prop' value, only 'qemu.*' properties are supported"), so they
-# never reached Android as persist properties. Locale/timezone are applied after boot by
-# apply_identity below (setprop persist.* + settings), which persists for the next boot,
-# so the phone starts Arabic from its second boot on. Boot must never depend on identity.
 if [ "$MODE" = "resume" ]; then
   echo "note: resume requested; every boot is cold (issue #15)"
 fi
@@ -252,9 +231,6 @@ setsid "$SDK_DIR/emulator/emulator" -avd "$AVD_NAME" "${flags[@]}" \
 EMU_PID=$!
 ph_end
 echo "emulator started pid=$EMU_PID avd=$AVD_NAME mode=cold port=$PORT"
-# The SIM number this emulator actually started with; the runner compares it on POST /boot
-# and restarts once when the saved number changed after an early autostart boot.
-printf '%s\n' "${EMULY_PHONE_NUMBER:-}" > "$HOME/emuly/phone.applied" 2>/dev/null || true
 
 booted=0
 ph_begin boot_completed
@@ -361,29 +337,6 @@ fi
 
 python3 "$(dirname "$0")/preload.py" record "$avd_dir" "$SDK_DIR" "$PRELOAD_MAP" || true
 [ ! -f /tmp/emuly-preload.log ] || tail -1 /tmp/emuly-preload.log
-# Identity inside Android: device name for Settings > About, locale, timezone, GPS.
-# Best effort; the runner repeats this after POST /boot. The name is base64 in phone.env
-# and single-quoted for the device shell (quotes are rejected when the name is saved).
-apply_identity() {
-  local name=""
-  if [ -n "${EMULY_DEVICE_NAME_B64:-}" ]; then
-    name=$(printf '%s' "$EMULY_DEVICE_NAME_B64" | base64 -d 2>/dev/null || true)
-  fi
-  if [ -n "$name" ]; then
-    adb -s "emulator-$PORT" shell settings put global device_name "'$name'" >/dev/null 2>&1 || true
-    adb -s "emulator-$PORT" shell settings put secure bluetooth_name "'$name'" >/dev/null 2>&1 || true
-  fi
-  adb -s "emulator-$PORT" shell setprop persist.sys.locale "${EMULY_LOCALE:-ar-YE}" >/dev/null 2>&1 || true
-  adb -s "emulator-$PORT" shell settings put system system_locales "${EMULY_LOCALE:-ar-YE}" >/dev/null 2>&1 || true
-  adb -s "emulator-$PORT" shell setprop persist.sys.timezone "${EMULY_TIMEZONE:-Asia/Aden}" >/dev/null 2>&1 || true
-  adb -s "emulator-$PORT" shell settings put global time_zone "${EMULY_TIMEZONE:-Asia/Aden}" >/dev/null 2>&1 || true
-  adb -s "emulator-$PORT" shell settings put global auto_time_zone 0 >/dev/null 2>&1 || true
-  if printf '%s' "${EMULY_GEO_LAT:-}" | grep -Eq '^-?[0-9]+(\.[0-9]+)?$' \
-     && printf '%s' "${EMULY_GEO_LNG:-}" | grep -Eq '^-?[0-9]+(\.[0-9]+)?$'; then
-    adb -s "emulator-$PORT" emu geo fix "$EMULY_GEO_LNG" "$EMULY_GEO_LAT" >/dev/null 2>&1 || true
-  fi
-}
-apply_identity
 hide_anr_dialogs
 echo "BOOTED (cold): adb -s emulator-$PORT"
 adb -s "emulator-$PORT" shell getprop ro.build.version.release | sed 's/^/android=/'

@@ -161,7 +161,7 @@ async function StoredPhone({ phone, user, search }: {
               : <p role="status">لم يُحمَّل سجل النشاط. أعد تحميل الصفحة للمحاولة مجددًا.</p>)}
           </Suspense>}
         </section>
-        <PhoneSettings id={phone.id} displayName={phone.display_name ?? null} defaultName={phoneName(phone.id)} simNumber={phone.sim_number ?? null} locale={phone.locale ?? null} timezone={phone.timezone ?? null} geoLat={phone.geo_lat ?? null} geoLng={phone.geo_lng ?? null} />
+        <PhoneSettings id={phone.id} displayName={phone.display_name ?? null} defaultName={phoneName(phone.id)} simNumber={phone.sim_number ?? null} />
         <HostSpecs rows={[["Screen", devicePreset(phone.device_preset)?.short ?? "عام"], ["System", phone.play_store === 1 ? "Google Play" : "Full access"], ...hostRows, ["Idle stop", idleLabel(phone.idle_timeout_min)]]} warn={storage ? ["Disk"] : []} />
         <Suspense fallback={<p role="status">جارٍ تحميل الروابط…</p>}>
           {/* With no stored links, the panel asks the runner once. */}

@@ -1004,10 +1004,7 @@ test("setup boots Android once, persists failures until Retry boot, and records 
       assert.equal(path, "/boot");
       // The boot attempt id: the runner tags its push event with it (runner-events.ts).
       // repairHome: false for the synced first boot, true after the dashboard's Retry boot (phones.home_repair).
-      assert.deepEqual(Object.keys(body ?? {}), ["attempt", "repairHome", "phoneNumber", "deviceName", "locale", "timezone", "geoLat", "geoLng"]);
-      // Identity defaults: Arabic (Yemen), Aden time/GPS, derived device name.
-      assert.deepEqual([body?.locale, body?.timezone, body?.geoLat, body?.geoLng], ["ar-YE", "Asia/Aden", 12.7855, 45.0187]);
-      assert.match(String(body?.deviceName), /^phone-[a-z]+-[a-z]+$/);
+      assert.deepEqual(Object.keys(body ?? {}), ["attempt", "repairHome", "phoneNumber"]);
       assert.equal(body?.repairHome, boots > 0);
       // The saved SIM number rides the boot payload; NULL until the user sets one.
       assert.equal(body?.phoneNumber, boots > 0 ? "+967774977606" : null);
