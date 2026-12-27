@@ -498,7 +498,7 @@ const routes = {
     busy: { viewers: scrcpy.viewers(), links: links.count(), work: requestsInFlight + lifecycleWork + fetches.active() + (adbBusy ? 1 : 0) + (boot || stopping ? 1 : 0),
       idle_ms: Date.now() - lastRequestAt } }),
 
-  "POST /boot": ({ diagnosticOperation, attempt, repairHome, phoneNumber }) => {
+  "POST /boot": ({ diagnosticOperation, attempt, repairHome, phoneNumber, deviceName }) => {
     if (stopSettled) { stopping = undefined; stopSettled = false; } else if (stopping) bootDuringStop = true;
     // Emuly sends its boot attempt id; a retry that joins this boot sends the newer one.
     if (typeof attempt === "string" && attempt.length <= 40) bootAttempt = attempt;
@@ -518,6 +518,17 @@ const routes = {
         // Emuly sends true only when a person started the phone from the dashboard (boot.sh, empty home screen check).
         EMULY_REPAIR_HOME: repairHome === true ? "1" : "0", PH_OPERATION_ID: operation ?? "disabled" } });
       bootNote = await readBootNote();
+      // Device name sync: Android reports sdk_gphone64_x86_64 until device_name is set, and
+      // sign-in alerts (e.g. Google) show it. Apply the user's phone name after boot.
+      // Best effort only: a bad name or a failed adb call never fails the boot.
+      try {
+        const name = typeof deviceName === "string" ? deviceName.trim().replace(/\s+/g, " ") : "";
+        if (name && name.length <= 40 && !/["'`$\\;&|<>()\n\r]/.test(name) && await booted()) {
+          // adb shell re-parses on the device; single-quote the name (quotes rejected above).
+          await adb(["shell", "settings", "put", "global", "device_name", `'${name}'`], { timeout: 15000 }).catch(() => {});
+          await adb(["shell", "settings", "put", "secure", "bluetooth_name", `'${name}'`], { timeout: 15000 }).catch(() => {});
+        }
+      } catch {}
       apps.resume();
       talkback.reset();
       // A new emulator has no adb reverse rules. Put back the links of this runner.

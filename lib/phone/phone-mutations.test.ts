@@ -1004,10 +1004,13 @@ test("setup boots Android once, persists failures until Retry boot, and records 
       assert.equal(path, "/boot");
       // The boot attempt id: the runner tags its push event with it (runner-events.ts).
       // repairHome: false for the synced first boot, true after the dashboard's Retry boot (phones.home_repair).
-      assert.deepEqual(Object.keys(body ?? {}), ["attempt", "repairHome", "phoneNumber"]);
+      assert.deepEqual(Object.keys(body ?? {}), ["attempt", "repairHome", "phoneNumber", "deviceName"]);
       assert.equal(body?.repairHome, boots > 0);
       // The saved SIM number rides the boot payload; NULL until the user sets one.
       assert.equal(body?.phoneNumber, boots > 0 ? "+967774977606" : null);
+      // The device name Android reports: the derived name until the user renames the phone.
+      assert.equal(typeof body?.deviceName, "string");
+      assert.ok(String(body?.deviceName).startsWith("phone-"));
       const attempt = (await f.asyncDatabase.execute("SELECT android_started_at FROM phones WHERE id = 'phone-aaaa'")).rows[0]?.android_started_at;
       assert.equal(body?.attempt, attempt);
       boots++;

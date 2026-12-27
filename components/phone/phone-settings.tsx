@@ -20,7 +20,7 @@ export function PhoneSettings({ id, displayName, defaultName, simNumber }: {
           placeholder={defaultName} autoComplete="off" />
       </label>
       <Button tiny disabled={renamePending}>{renamePending ? "جارٍ الحفظ…" : "حفظ الاسم"}</Button>
-      <p className={s.hint}>اتركه فارغًا للرجوع إلى الاسم الافتراضي <span dir="ltr">{defaultName}</span>.</p>
+      <p className={s.hint}>يظهر هذا الاسم داخل Android أيضًا (حول الجهاز وتنبيهات تسجيل الدخول) عند تشغيل الهاتف التالي. اتركه فارغًا للرجوع إلى الاسم الافتراضي <span dir="ltr">{defaultName}</span>.</p>
     </form>
     <form action={simAction} className={s.row}>
       <input type="hidden" name="operation" value="simNumber" />
